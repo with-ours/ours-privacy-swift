@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.0
+
+- With `optedOutByDefault: true`, a `visitorId` or default properties passed at initialization are now kept when the user opts in. The default is no longer stored: it applies on each launch until the app calls `optInTracking()` or `optOutTracking()`.
+- A visitor ID longer than 400 characters is ignored with a warning instead of being sent.
+- Trailing slashes are removed from `serverURL`, and an empty `serverURL` is ignored.
+- The privacy manifest now declares the system boot time API, the correct UserDefaults reason, and the data types the SDK collects.
+
 ## 3.1.3
 
 - Keep the stored opt-out or opt-in decision when `reset()` clears identity.

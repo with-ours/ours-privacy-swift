@@ -201,8 +201,16 @@ open class OursPrivacy: CustomDebugStringConvertible, FlushDelegate, AEDelegate,
     }
 
     /// Base URL for `/ingest`. Defaults to `https://cdn.oursprivacy.com`.
+    /// Trailing slashes are ignored; an empty value keeps the current URL.
     open var serverURL = BasePath.DefaultAPIEndpoint {
-        didSet { flushInstance.serverURL = serverURL }
+        didSet {
+            guard !BasePath.isBlank(serverURL) else {
+                OursPrivacyLogger.warn(message: "serverURL ignored an empty value")
+                serverURL = oldValue
+                return
+            }
+            flushInstance.serverURL = serverURL
+        }
     }
 
     /// Optional proxy delegate that supplies per-request headers / query items.
@@ -333,7 +341,7 @@ open class OursPrivacy: CustomDebugStringConvertible, FlushDelegate, AEDelegate,
         }
         trackAutomaticEventsEnabled = trackAutomaticEvents
         trackAutomaticPurchasesEnabled = trackAutomaticPurchases
-        if let serverURL = serverURL {
+        if let serverURL = serverURL, !BasePath.isBlank(serverURL) {
             self.serverURL = serverURL
         }
         self.proxyServerDelegate = proxyServerDelegate
@@ -763,8 +771,10 @@ extension OursPrivacy {
     /// visitor ID, deep-link URL to parse for attribution at boot, default
     /// property bags merged into every subsequent event, and
     /// ``OursPrivacyInitOptions/optedOutByDefault`` to opt the visitor out
-    /// on first launch (only when no persisted opt-in / opt-out decision
-    /// exists).
+    /// for this launch (only when no stored opt-in / opt-out decision
+    /// exists). The default isn't stored, so it is recomputed on every
+    /// launch, and it keeps the configured visitor ID and defaults for a
+    /// later ``optInTracking(userProperties:properties:)``.
     public func initialize(options: OursPrivacyInitOptions? = nil) async {
         if let callback = options?.onIngestRejected {
             onIngestRejected = callback
@@ -774,6 +784,9 @@ extension OursPrivacy {
         }
         if let serverURL = options?.serverURL {
             self.serverURL = serverURL
+        }
+        if options?.optedOutByDefault == true {
+            applyDefaultOptOut()
         }
         if let visitorId = options?.visitorId, !visitorId.isEmpty {
             setVisitorId(visitorId)
@@ -789,12 +802,6 @@ extension OursPrivacy {
         }
         if let initialURL = options?.initialURL, !initialURL.isEmpty {
             trackDeepLink(initialURL)
-        }
-        if options?.optedOutByDefault == true && optOutStatus == nil {
-            optOutTracking()
-            await withCheckedContinuation { cont in
-                trackingQueue.async { cont.resume() }
-            }
         }
         #if os(iOS) || os(tvOS) || os(visionOS)
             if !OursPrivacy.isiOSAppExtension() {
@@ -843,6 +850,9 @@ extension OursPrivacy {
 extension OursPrivacy {
     // MARK: - Identity
 
+    /// The longest `visitor_id` the ingest API stores.
+    static let maxVisitorIdLength = 400
+
     /// Returns the current visitor ID, or `nil` if the SDK hasn't generated
     /// one yet (the typical case is before the first `identify` / `track`).
     public func getVisitorId() -> String? {
@@ -853,10 +863,16 @@ extension OursPrivacy {
     /// Override the visitor ID with a host-supplied value. Flips
     /// ``isManuallySetId`` to true so the envelope's `is_manually_set_id`
     /// flag tells the server this visitor came from a stitched identity
-    /// (e.g. a web → app deep link).
+    /// (e.g. a web → app deep link). An empty ID, or one longer than
+    /// 400 characters (the ingest API's limit), is ignored.
     public func setVisitorId(_ visitorId: String) {
         guard !visitorId.isEmpty else {
             OursPrivacyLogger.error(message: "setVisitorId called with empty string — ignoring")
+            return
+        }
+        guard visitorId.utf16.count <= OursPrivacy.maxVisitorIdLength else {
+            OursPrivacyLogger.warn(message: "setVisitorId ignored a visitor ID longer than "
+                + "\(OursPrivacy.maxVisitorIdLength) characters")
             return
         }
         let point = captureMobileTime()
@@ -1272,6 +1288,29 @@ extension OursPrivacy {
             }
             _ = self.oursprivacyPersistence.clearEntitiesForPrivacy()
             self.archive()
+        }
+    }
+
+    /// Opt out for this launch only, when no opt-in or opt-out is stored.
+    /// Unlike ``optOutTracking()``, this neither stores the decision nor
+    /// rotates the visitor ID or clears the defaults: the next launch
+    /// recomputes it, and a later opt-in keeps the configured identity.
+    /// Anything queued from an earlier launch is still dropped.
+    private func applyDefaultOptOut() {
+        var applied = false
+        readWriteLock.write {
+            guard optOutStatus == nil else { return }
+            optOutStatus = true
+            consentRevision &+= 1
+            applied = true
+        }
+        guard applied else { return }
+        flushInstance.flushRequest.cancelActiveRequest()
+        trackingQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.discardPendingTrackingItems()
+            self.mobileSession?.disable()
+            _ = self.oursprivacyPersistence.clearEntitiesForPrivacy()
         }
     }
 

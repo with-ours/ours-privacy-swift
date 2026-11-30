@@ -171,11 +171,13 @@ struct OursPrivacyiOSTests {
     @Test @MainActor func defaultPropertiesDoNotWaitOnMainFromTrackingQueue() {
         AutomaticProperties.primeUIPropertiesIfOnMain()
         let finished = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
+        // Main is blocked below, so this fails only if the off-main read waits on main. A dedicated
+        // thread and a generous deadline keep a loaded simulator from tripping it.
+        Thread {
             #expect(AutomaticProperties.defaultProperties["screen_width"] != nil)
             finished.signal()
-        }
-        #expect(finished.wait(timeout: .now() + .seconds(1)) == .success)
+        }.start()
+        #expect(finished.wait(timeout: .now() + .seconds(10)) == .success)
     }
 
     @Test @MainActor func primingOnMainReleasesBackgroundPreparedQueue() {
@@ -186,10 +188,10 @@ struct OursPrivacyiOSTests {
             AutomaticProperties.prepareUIProperties(beforeProcessing: queue)
             prepared.signal()
         }
-        #expect(prepared.wait(timeout: .now() + .seconds(2)) == .success)
+        #expect(prepared.wait(timeout: .now() + .seconds(10)) == .success)
         AutomaticProperties.primeUIPropertiesIfOnMain()
         queue.async { processed.signal() }
-        #expect(processed.wait(timeout: .now() + .seconds(1)) == .success)
+        #expect(processed.wait(timeout: .now() + .seconds(10)) == .success)
     }
 
     @Test @MainActor func iosRuntimeQueuesCanonicalOpenWithStitchedBooking() async {
@@ -513,6 +515,10 @@ struct OursPrivacyiOSTests {
 
     @Test @MainActor func foregroundTimerEmitsRepeatedEngagementWithoutBackground() async {
         let op = OursPrivacy(token: "ios-checkpoint-\(UUID().uuidString)", trackAutomaticEvents: true)
+        // Like the other tests here: no flush, so initialize()'s automatic flush can't send
+        // `$mobile_app_open` (or an engagement) and drain it from the queue before the reads below.
+        op.flushInstance.delegate = nil
+        op.flushInstance._flushInterval = 0
         let clock = LockedTestMobileTime(MobileTimePoint.capture())
         op.captureMobileTime = { clock.capture() }
         op.mobileQueueNowMs = { clock.capture().epochMs }
@@ -520,18 +526,22 @@ struct OursPrivacyiOSTests {
         await op.initialize()
         op.mobileForeground(at: clock.capture())
         op.trackingQueue.sync {}
+        // The checkpoint timer is real, so wait for each tick by deadline, not by a fixed number of
+        // polls: on a loaded simulator 50 x 20 ms could end before the first tick, and the next clock
+        // advance then merged both intervals into one 21 s engagement.
+        func waitForEngagements(_ count: Int) async {
+            let deadline = Date().addingTimeInterval(10)
+            while Date() < deadline {
+                op.trackingQueue.sync {}
+                let events = op.oursprivacyPersistence.loadEntitiesInBatch(type: .events)
+                if events.filter({ $0["event"] as? String == "$mobile_session_engagement" }).count >= count { return }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
         clock.advance(by: 10_000)
-        for _ in 0 ..< 50 {
-            let events = op.oursprivacyPersistence.loadEntitiesInBatch(type: .events)
-            if events.contains(where: { $0["event"] as? String == "$mobile_session_engagement" }) { break }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
+        await waitForEngagements(1)
         clock.advance(by: 11_000)
-        for _ in 0 ..< 50 {
-            let events = op.oursprivacyPersistence.loadEntitiesInBatch(type: .events)
-            if events.filter({ $0["event"] as? String == "$mobile_session_engagement" }).count >= 2 { break }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
+        await waitForEngagements(2)
         let events = op.oursprivacyPersistence.loadEntitiesInBatch(type: .events)
         let durations = events.filter { $0["event"] as? String == "$mobile_session_engagement" }
             .compactMap { ($0["eventProperties"] as? [String: Any])?["engagement_duration_ms"] as? Int64 }
