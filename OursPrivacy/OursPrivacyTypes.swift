@@ -120,8 +120,10 @@ public struct OursPrivacyInitOptions {
     /// `identify` and `track` call.
     public var defaultUserConsentProperties: [String: OursPrivacyType]?
 
-    /// If `true`, opts the visitor out on first launch. Ignored when a
-    /// prior opt-in / opt-out decision is already persisted.
+    /// If `true`, opts the visitor out for this launch, keeping the
+    /// configured visitor ID and defaults. The default isn't stored: it is
+    /// recomputed on every launch, and only an explicit `optOutTracking()`
+    /// or `optInTracking()` is stored. Ignored when such a decision is stored.
     public var optedOutByDefault: Bool?
 
     /// Overrides purchase tracking at boot. Omit to retain the constructor value.

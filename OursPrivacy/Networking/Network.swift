@@ -13,12 +13,20 @@ import Foundation
 struct BasePath {
     static let DefaultAPIEndpoint = "https://cdn.oursprivacy.com"
 
+    static func isBlank(_ serverURL: String) -> Bool {
+        serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     static func buildURL(base: String, path: String, queryItems: [URLQueryItem]?) -> URL? {
         guard let url = URL(string: base) else {
             return nil
         }
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: true) else {
             return nil
+        }
+        // A base ending in "/" would otherwise produce "//ingest".
+        while components.path.hasSuffix("/") {
+            components.path.removeLast()
         }
         components.path += path
         components.queryItems = queryItems
