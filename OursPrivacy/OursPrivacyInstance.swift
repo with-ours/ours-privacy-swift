@@ -224,7 +224,8 @@ open class OursPrivacy: CustomDebugStringConvertible, FlushDelegate, AEDelegate,
     }
 
     /// Toggles SDK logging at runtime. Off by default. Prefer
-    /// ``setLoggingEnabled(_:)`` for the method-style API.
+    /// ``setLoggingEnabled(_:)`` for the method-style API. Logging is
+    /// process-wide: the last change on any instance applies to all of them.
     open var loggingEnabled: Bool = false {
         didSet {
             if loggingEnabled {
@@ -283,7 +284,16 @@ open class OursPrivacy: CustomDebugStringConvertible, FlushDelegate, AEDelegate,
 
     let readWriteLock: ReadWriteLock
 #if !os(OSX) && !os(watchOS)
+    // Read and written on the main thread, where UIKit posts lifecycle events.
     var taskId = UIBackgroundTaskIdentifier.invalid
+    private var taskGeneration = 0
+    /// Returns nil when there is no running application to ask.
+    var beginBackgroundTask: (@escaping @Sendable () -> Void) -> UIBackgroundTaskIdentifier? = { expirationHandler in
+        OursPrivacy.sharedUIApplication()?.beginBackgroundTask(expirationHandler: expirationHandler)
+    }
+    var endBackgroundTask: (UIBackgroundTaskIdentifier) -> Void = { identifier in
+        OursPrivacy.sharedUIApplication()?.endBackgroundTask(identifier)
+    }
 #endif
     let flushInstance: Flush
     let trackInstance: Track
@@ -432,6 +442,9 @@ open class OursPrivacy: CustomDebugStringConvertible, FlushDelegate, AEDelegate,
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+#if !os(OSX) && !os(watchOS)
+        finishBackgroundTask(taskId)
+#endif
         mobileCheckpointTimer?.cancel()
         mobilePendingRetryTimer?.cancel()
     }
@@ -470,39 +483,40 @@ open class OursPrivacy: CustomDebugStringConvertible, FlushDelegate, AEDelegate,
     }
 
 #if !os(OSX) && !os(watchOS)
-    @objc private func applicationDidEnterBackground(_ notification: Notification) {
+    @objc func applicationDidEnterBackground(_ notification: Notification) {
         if mobileRuntimeEnabled {
             mobileBackground(at: captureMobileTime())
         }
-        guard let sharedApplication = OursPrivacy.sharedUIApplication() else {
+        guard flushOnBackground, !hasOptedOutTracking() else {
             return
         }
-        if hasOptedOutTracking() {
-            return
-        }
-        let completionHandler: @Sendable () -> Void = { [weak self] in
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self, let application = OursPrivacy.sharedUIApplication() else { return }
-                if self.taskId != UIBackgroundTaskIdentifier.invalid {
-                    application.endBackgroundTask(self.taskId)
-                    self.taskId = UIBackgroundTaskIdentifier.invalid
-                }
-            }
-        }
-        taskId = sharedApplication.beginBackgroundTask(expirationHandler: completionHandler)
-        if flushOnBackground {
-            flushAutomatically(performFullFlush: true, completion: completionHandler)
+        finishBackgroundTask(taskId)
+        // UIKit calls the expiration handler on the main thread and terminates an
+        // app whose task is still running when it returns, so end it right there.
+        // The handler is registered before its identifier exists, so it goes by
+        // generation: a late one must not end the task that came after it.
+        taskGeneration += 1
+        let generation = taskGeneration
+        guard let identifier = beginBackgroundTask({ [weak self] in
+            guard let self, self.taskGeneration == generation else { return }
+            self.finishBackgroundTask(self.taskId)
+        }) else { return }
+        taskId = identifier
+        flushAutomatically(performFullFlush: true) { [weak self] in
+            self?.finishBackgroundTask(identifier)
         }
     }
 
-    @objc private func applicationWillEnterForeground(_ notification: Notification) {
-        guard let sharedApplication = OursPrivacy.sharedUIApplication() else {
-            return
-        }
-        if taskId != UIBackgroundTaskIdentifier.invalid {
-            sharedApplication.endBackgroundTask(taskId)
-            taskId = UIBackgroundTaskIdentifier.invalid
-        }
+    /// Ends `identifier` if it is the task still running, so a flush that
+    /// finishes late can't end the task of the one after it.
+    private func finishBackgroundTask(_ identifier: UIBackgroundTaskIdentifier) {
+        guard identifier != .invalid, identifier == taskId else { return }
+        taskId = .invalid
+        endBackgroundTask(identifier)
+    }
+
+    @objc func applicationWillEnterForeground(_ notification: Notification) {
+        finishBackgroundTask(taskId)
     }
 #endif
 
@@ -1218,7 +1232,6 @@ extension OursPrivacy {
     func trackUntyped(event: String?,
                       properties: Properties? = nil,
                       userProperties: Properties? = nil) {
-        OursPrivacyLogger.debug(message: "Tracking \(event ?? "nil")")
 #if os(iOS) || os(tvOS) || os(visionOS)
         AutomaticProperties.primeUIPropertiesIfOnMain()
 #endif
@@ -1230,6 +1243,8 @@ extension OursPrivacy {
             if self.hasOptedOutTracking() {
                 return
             }
+            // Never the name: apps put URLs and identifiers in event names too.
+            OursPrivacyLogger.debug(message: "Tracking an event")
             guard self.clearPrivacyQueueIfNeeded() else { return }
             self.queuePendingMobileFacts()
             let context = self.currentEventContext(at: point)

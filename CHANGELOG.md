@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.2.1
+
+- Debug logs no longer contain event names, properties, visitor IDs, tokens, or URLs.
+- `setLoggingEnabled(true)` now prints to the Xcode console when your app has not registered its own logger.
+- With `flushOnBackground` off, the SDK no longer starts a background task when the app goes to the background. Background tasks now always end before their time runs out.
+- A released SDK instance no longer leaves its flush timer running.
+- The SDK no longer ships its documentation files inside your app.
+
 ## 3.2.0
 
 - With `optedOutByDefault: true`, a `visitorId` or default properties passed at initialization are now kept when the user opts in. The default is no longer stored: it applies on each launch until the app calls `optInTracking()` or `optOutTracking()`.

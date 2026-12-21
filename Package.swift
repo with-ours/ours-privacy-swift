@@ -21,8 +21,7 @@ let package = Package(
             name: "OursPrivacyKit",
             path: "OursPrivacy",
             resources: [
-                .copy("OursPrivacyResources/PrivacyInfo.xcprivacy"),
-                .copy("OursPrivacyiOS.docc")
+                .copy("OursPrivacyResources/PrivacyInfo.xcprivacy")
             ]
         ),
         .testTarget(

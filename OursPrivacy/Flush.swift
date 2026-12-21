@@ -83,17 +83,17 @@ class Flush: AppLifecycle, @unchecked Sendable {
             self.timer?.invalidate()
             self.timer = nil
             if self.flushInterval > 0 {
-                self.timer = Timer.scheduledTimer(timeInterval: self.flushInterval,
-                                                  target: self,
-                                                  selector: #selector(self.flushSelector),
-                                                  userInfo: nil,
-                                                  repeats: true)
+                // The run loop keeps a repeating timer alive, so the timer must
+                // not own this object, and stops itself once it is gone.
+                self.timer = Timer.scheduledTimer(withTimeInterval: self.flushInterval, repeats: true) { [weak self] timer in
+                    guard let self else {
+                        timer.invalidate()
+                        return
+                    }
+                    self.delegate?.flushAutomatically(performFullFlush: false, completion: nil)
+                }
             }
         }
-    }
-
-    @objc func flushSelector() {
-        delegate?.flushAutomatically(performFullFlush: false, completion: nil)
     }
 
     func stopFlushTimer() {
