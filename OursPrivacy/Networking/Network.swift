@@ -59,6 +59,25 @@ enum Reason: Sendable {
     case noData
     case notOKStatusCode(statusCode: Int)
     case other(Error)
+
+    /// Safe to log: never includes the request URL, response body or error text.
+    var logSummary: String {
+        switch self {
+        case .parseError: return "an unreadable response"
+        case .noData: return "no response"
+        case let .notOKStatusCode(statusCode): return "HTTP \(statusCode)"
+        case let .other(error): return error.logSummary
+        }
+    }
+}
+
+extension Error {
+    /// The error's domain and code. Descriptions and `userInfo` can hold URLs
+    /// and other request data, so they are never logged.
+    var logSummary: String {
+        let error = self as NSError
+        return "\(error.domain) \(error.code)"
+    }
 }
 
 public struct ServerProxyResource {
@@ -73,10 +92,24 @@ public struct ServerProxyResource {
 
 class Network {
 
-    var serverURL: String
+    // The host sets this from any thread while the network queue reads it.
+    var serverURL: String {
+        get {
+            serverURLLock.lock()
+            defer { serverURLLock.unlock() }
+            return _serverURL
+        }
+        set {
+            serverURLLock.lock()
+            _serverURL = newValue
+            serverURLLock.unlock()
+        }
+    }
+    private let serverURLLock = NSLock()
+    private var _serverURL: String
 
     required init(serverURL: String) {
-        self.serverURL = serverURL
+        _serverURL = serverURL
     }
 
     class func makeRequestTask<A: Sendable>(base: String,
@@ -97,7 +130,7 @@ class Network {
                 }
                 return
             }
-            OursPrivacyLogger.info(message: "HTTP Response is \(httpResponse)")
+            OursPrivacyLogger.info(message: "\(resource.path) responded with HTTP \(httpResponse.statusCode)")
             guard (200 ..< 300).contains(httpResponse.statusCode) else {
                 failure(.notOKStatusCode(statusCode: httpResponse.statusCode), data, response)
                 return
@@ -107,7 +140,6 @@ class Network {
                 failure(.parseError, data, response)
                 return
             }
-            OursPrivacyLogger.debug(message: "Network result is \(result)")
             success(result, response)
         }
         return task
@@ -120,8 +152,6 @@ class Network {
             return nil
         }
 
-        OursPrivacyLogger.debug(message: "Fetching URL")
-        OursPrivacyLogger.debug(message: url.absoluteURL)
         var request = URLRequest(url: url)
         request.httpMethod = resource.method.rawValue
         request.httpBody = resource.requestBody

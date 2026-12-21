@@ -22,20 +22,3 @@ func MPAssert(_ condition: @autoclosure () -> Bool,
               line: UInt = #line) {
     Assertions.assertClosure(condition(), message(), file, line)
 }
-
-class ErrorHandler {
-    class func wrap<ReturnType>(_ f: () throws -> ReturnType?) -> ReturnType? {
-        do {
-            return try f()
-        } catch let error {
-            logError(error)
-            return nil
-        }
-    }
-
-    class func logError(_ error: Error) {
-        let stackSymbols = Thread.callStackSymbols
-        OursPrivacyLogger.error(message: "Error: \(error) \n Stack Symbols: \(stackSymbols)")
-    }
-
-}

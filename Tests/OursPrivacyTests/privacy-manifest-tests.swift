@@ -36,6 +36,13 @@ final class PrivacyManifestTests: XCTestCase {
         return reasons
     }
 
+    func testBundleShipsOnlyThePrivacyManifest() throws {
+        let resources = try XCTUnwrap(Bundle.module.resourceURL)
+        let names = try FileManager.default.contentsOfDirectory(atPath: resources.path)
+        XCTAssertTrue(names.contains("PrivacyInfo.xcprivacy"))
+        XCTAssertFalse(names.contains { $0.hasSuffix(".docc") }, "documentation source ships inside customer apps")
+    }
+
     func testManifestDeclaresRequiredReasonAPIs() throws {
         let reasons = try accessedAPIReasons(try bundledManifest())
         XCTAssertEqual(reasons, [

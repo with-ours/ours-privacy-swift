@@ -213,7 +213,7 @@ class AutomaticEvents: NSObject, SKPaymentTransactionObserver, SKProductsRequest
         awaitingTransactionsWriteLock.async { [self] in
             productsRequests.removeValue(forKey: requestID)
         }
-        OursPrivacyLogger.warn(message: "Product request failed: \(error)")
+        OursPrivacyLogger.warn(message: "Product request failed: \(error.logSummary)")
     }
 }
 #endif

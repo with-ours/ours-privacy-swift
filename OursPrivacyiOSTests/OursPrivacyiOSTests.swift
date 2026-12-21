@@ -600,3 +600,148 @@ struct OursPrivacyiOSTests {
     }
 
 }
+
+/// Records the background tasks an instance holds, so a test can expire them.
+@MainActor private final class BackgroundTaskRecorder {
+    private(set) var began = 0
+    private(set) var running: Set<Int> = []
+    private var expirationHandlers: [Int: @Sendable () -> Void] = [:]
+
+    func attach(to op: OursPrivacy) {
+        op.beginBackgroundTask = { [self] expirationHandler in
+            MainActor.assumeIsolated {
+                began += 1
+                running.insert(began)
+                expirationHandlers[began] = expirationHandler
+                return UIBackgroundTaskIdentifier(rawValue: began)
+            }
+        }
+        op.endBackgroundTask = { [self] identifier in
+            MainActor.assumeIsolated { _ = running.remove(identifier.rawValue) }
+        }
+    }
+
+    func expire(_ identifier: Int) {
+        expirationHandlers[identifier]?()
+    }
+}
+
+@Suite(.serialized) struct BackgroundTaskTests {
+    @MainActor private func makeInstance(flushOnBackground: Bool) async -> (OursPrivacy, BackgroundTaskRecorder) {
+        let op = OursPrivacy(token: "ios-background-\(UUID().uuidString)", trackAutomaticEvents: false)
+        op.flushInstance._flushInterval = 0
+        op.flushOnBackground = flushOnBackground
+        await op.initialize()
+        // Other suites post the same app notifications, so call the handlers directly.
+        NotificationCenter.default.removeObserver(op)
+        let recorder = BackgroundTaskRecorder()
+        recorder.attach(to: op)
+        return (op, recorder)
+    }
+
+    @MainActor private func settle(_ op: OursPrivacy) async {
+        for _ in 0 ..< 3 {
+            op.trackingQueue.sync {}
+            op.networkQueue.sync {}
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+    }
+
+    @MainActor private func enterBackground(_ op: OursPrivacy) {
+        op.applicationDidEnterBackground(Notification(name: UIApplication.didEnterBackgroundNotification))
+    }
+
+    @MainActor private func enterForeground(_ op: OursPrivacy) {
+        op.applicationWillEnterForeground(Notification(name: UIApplication.willEnterForegroundNotification))
+    }
+
+    @Test @MainActor func noBackgroundTaskWithoutABackgroundFlush() async {
+        let (op, recorder) = await makeInstance(flushOnBackground: false)
+        enterBackground(op)
+        await settle(op)
+        #expect(recorder.began == 0)
+        #expect(recorder.running.isEmpty)
+    }
+
+    @Test @MainActor func backgroundFlushEndsItsTask() async {
+        let (op, recorder) = await makeInstance(flushOnBackground: true)
+        enterBackground(op)
+        #expect(recorder.began == 1)
+        await settle(op)
+        #expect(recorder.running.isEmpty)
+        #expect(op.taskId == .invalid)
+    }
+
+    @Test @MainActor func expirationEndsTheTaskBeforeReturning() async {
+        let (op, recorder) = await makeInstance(flushOnBackground: true)
+        op.trackingQueue.suspend()
+        enterBackground(op)
+        #expect(recorder.running == [1])
+        recorder.expire(1)
+        #expect(recorder.running.isEmpty, "iOS terminates an app that is still holding an expired task")
+        op.trackingQueue.resume()
+        await settle(op)
+    }
+
+    @Test @MainActor func aLateExpirationLeavesALaterTaskRunning() async {
+        let (op, recorder) = await makeInstance(flushOnBackground: true)
+        op.trackingQueue.suspend()
+        enterBackground(op)
+        enterForeground(op)
+        enterBackground(op)
+        #expect(recorder.running == [2])
+        recorder.expire(1)
+        #expect(recorder.running == [2], "the first task's expiration ended the second task")
+        recorder.expire(2)
+        #expect(recorder.running.isEmpty)
+        op.trackingQueue.resume()
+        await settle(op)
+    }
+
+    @Test @MainActor func aFinishedFlushLeavesALaterTaskRunning() async {
+        let (op, recorder) = await makeInstance(flushOnBackground: true)
+        op.trackingQueue.suspend()
+        enterBackground(op)
+        enterForeground(op)
+        #expect(recorder.running.isEmpty)
+        op.networkQueue.suspend()
+        op.trackingQueue.resume()
+        op.trackingQueue.sync {}
+        op.trackingQueue.sync {}
+        op.trackingQueue.suspend()
+        enterBackground(op)
+        #expect(recorder.running == [2])
+        op.networkQueue.resume()
+        op.networkQueue.sync {}
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(recorder.running == [2], "the first flush ended the second flush's task")
+        op.trackingQueue.resume()
+        await settle(op)
+        #expect(recorder.running.isEmpty)
+    }
+
+    @Test @MainActor func releasedInstanceStopsObservingPurchases() async {
+        let token = "ios-release-\(UUID().uuidString)"
+        func observers() -> Set<ObjectIdentifier> {
+            Set(SKPaymentQueue.default().transactionObservers.map { ObjectIdentifier($0) })
+        }
+        var observer: ObjectIdentifier?
+        weak var released: OursPrivacy?
+        do {
+            let op = OursPrivacy(token: token, trackAutomaticEvents: false, trackAutomaticPurchases: true)
+            op.flushInstance._flushInterval = 0
+            await op.initialize()
+            let identifier = ObjectIdentifier(op.automaticEvents)
+            #expect(observers().contains(identifier))
+            observer = identifier
+            await settle(op)
+            released = op
+        }
+        #expect(released == nil)
+        #expect(observer.map { observers().contains($0) } == false)
+    }
+}

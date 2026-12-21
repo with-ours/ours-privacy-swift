@@ -301,7 +301,7 @@ final class OursPrivacyTests: XCTestCase {
         let p = AutomaticProperties.defaultProperties
         XCTAssertNotNil(p["device_vendor"])
         XCTAssertNotNil(p["device_model"])
-        XCTAssertEqual(p["version"] as? String, "swift@3.2.0")
+        XCTAssertEqual(p["version"] as? String, "swift@3.2.1")
         // device_type / os_name / os_version / screen_* depend on the host
         // platform; at minimum the cross-platform anchors must be present.
         // Legacy dollar-prefixed / snake_case keys must be absent.
@@ -592,7 +592,7 @@ final class OursPrivacyTests: XCTestCase {
             XCTAssertNil(factDefaults["patient_email"])
             XCTAssertFalse(String(describing: fact).contains("secret"))
         }
-        XCTAssertTrue(logger.capturedText.contains("Tracking $deep_link_opened"))
+        XCTAssertTrue(logger.capturedText.contains("Tracking an event"))
         XCTAssertFalse(logger.capturedText.contains(url))
         XCTAssertFalse(logger.capturedText.contains("patient_email"))
         XCTAssertFalse(logger.capturedText.contains("secret"))
@@ -801,7 +801,7 @@ final class OursPrivacyTests: XCTestCase {
             XCTAssertEqual(properties?["mobile_contract_version"] as? Int, 1)
             XCTAssertNotNil((properties?["mobile_occurred_at"] as? String)?
                 .range(of: timestampPattern, options: .regularExpression))
-            XCTAssertEqual(defaults?["version"] as? String, "swift@3.2.0")
+            XCTAssertEqual(defaults?["version"] as? String, "swift@3.2.1")
             if let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
                 XCTAssertEqual(properties?["app_version"] as? String, appVersion)
             }

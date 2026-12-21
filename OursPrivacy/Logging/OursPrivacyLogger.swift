@@ -69,11 +69,23 @@ private final class LoggerState: @unchecked Sendable {
 public class OursPrivacyLogger {
     private static let state = LoggerState()
 
-    /// Add a `OursPrivacyLogging` object to receive all log messages
+    /// Add a `OursPrivacyLogging` object to receive all log messages. Messages
+    /// print to the console until the first one is added.
     public class func addLogging(_ logging: OursPrivacyLogging) {
         state.lock.write {
             state.loggers.append(logging)
         }
+    }
+
+    /// Swaps the registered loggers and returns the previous ones.
+    @discardableResult
+    class func replaceLoggers(with loggers: [OursPrivacyLogging]) -> [OursPrivacyLogging] {
+        var previous = [OursPrivacyLogging]()
+        state.lock.write {
+            previous = state.loggers
+            state.loggers = loggers
+        }
+        return previous
     }
 
     /// Enable log messages of a specific `LogLevel` to be added to the log
@@ -140,11 +152,13 @@ public class OursPrivacyLogger {
 
     /// This forwards a `OursPrivacyLogMessage` to each logger that has been added
     class private func forwardLogMessage(_ message: OursPrivacyLogMessage) {
-        // Forward the log message to every registered OursPrivacyLogging instance
+        // Forward the log message to every registered OursPrivacyLogging instance,
+        // or to the console when the app registered none.
         var loggers = [OursPrivacyLogging]()
         state.lock.read {
             loggers = state.loggers
         }
+        if loggers.isEmpty { loggers = [PrintLogging()] }
         state.deliveryLock.lock()
         defer { state.deliveryLock.unlock() }
         loggers.forEach { $0.addMessage(message: message) }

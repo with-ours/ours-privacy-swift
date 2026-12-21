@@ -151,7 +151,7 @@ class FlushRequest: Network, @unchecked Sendable {
         }
         activeTask = task
         activeRequestLock.unlock()
-        OursPrivacyLogger.debug(message: "sendRequest: type \(type), data: \(requestData)")
+        OursPrivacyLogger.debug(message: "Sending \(requestData.utf8.count) bytes to \(type.rawValue)")
         task?.resume()
         let result = completion.wait(timeout: requestCompletionTimeout)
         task?.cancel()
@@ -178,7 +178,7 @@ class FlushRequest: Network, @unchecked Sendable {
                 }
                 self.networkConsecutiveFailures += 1
                 self.updateRetryDelay(response)
-                OursPrivacyLogger.warn(message: "API request to \(resource.path) has failed with reason \(reason)")
+                OursPrivacyLogger.warn(message: "API request to \(resource.path) failed: \(reason.logSummary)")
                 completion(nil)
             }, success: { (result, response) in
                 guard self.isCurrentRequest(generation) else { completion(nil); return }

@@ -39,7 +39,7 @@ Privacy-first analytics for iOS, tvOS, macOS, and watchOS, written in Swift.
 In Xcode: **File → Add Package Dependencies…** and enter `https://github.com/with-ours/ours-privacy-swift`. Or add to `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/with-ours/ours-privacy-swift", from: "3.2.0"),
+.package(url: "https://github.com/with-ours/ours-privacy-swift", from: "3.2.1"),
 ```
 
 Then add `"OursPrivacyKit"` to your target's dependencies.
@@ -476,7 +476,7 @@ op.flushBatchSize = 25
 
 #### `op.setLoggingEnabled(_:)`
 
-Enable or disable debug logging. All logging is disabled by default.
+Enable or disable debug logging. All logging is disabled by default. Messages print to the Xcode console, or go to your own logger if you register one with `OursPrivacyLogger.addLogging(_:)`. Logs never contain event names, event properties, visitor IDs, tokens, or URLs. Logging is process-wide: if your app creates several instances, the last call on any of them applies to all of them.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
@@ -664,7 +664,7 @@ The SDK sends a JSON body to `POST /ingest` on the configured `serverURL`. Under
         "os_version": "18.0",
         "device_vendor": "Apple",
         "device_model": "iPhone17,1",
-        "version": "swift@3.2.0"
+        "version": "swift@3.2.1"
       }
     }
   ]
@@ -702,7 +702,7 @@ The demo Xcode project resolves the SDK from this checkout. Set `OURSPRIVACY_TOK
 
 **Do I need to request permission through AppTrackingTransparency?**
 
-No. Ours Privacy does not use IDFA, so no ATT permission is required.
+No. Ours Privacy does not use IDFA, so no ATT permission is required. The SDK's privacy manifest declares no tracking. If your app sends this data to advertising partners, decide whether your own app's privacy manifest and App Store privacy details need to declare tracking.
 
 **Why aren't my events showing up?**
 
